@@ -8,6 +8,10 @@ help: ## Display valid Makefile targets.
 	@grep -E '^[a-zA-Z_-]+:\s*##\s*.*$$' $(MAKEFILE_LIST) | sed -H 's/:\s*##\s*/#/' | column -s '#' -t
 	@echo
 
+.PHONY: build
+build: ## Build the nntp demo command line app
+	@go build -o ${NAME} ./cmd/nntp
+
 .PHONY: clean
 clean: ## Clean up build artifacts
 	@rm -f coverage.out coverage.html ${NAME}

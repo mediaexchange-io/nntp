@@ -4,11 +4,64 @@
 
 # nntp
 
-Client library for accessesing Netnews (NNTP) servers
+Client library for accessing Usenet (NNTP) servers.
 
 ## Features
 
+* Connect over plain TCP or implicit TLS (port 563), through any `DialContext` dialer.
+* Log in with `AUTHINFO USER`/`AUTHINFO PASS` (RFC 4643).
+* Download an article (`ARTICLE`) or just its body (`BODY`) by message-ID, streamed
+  to an `io.Writer`. Message-IDs may be given without angle brackets, as NZB files
+  list segments.
+* Every call takes a `context.Context` that bounds its network I/O.
+* Server failure replies come back as `*nntp.Error` with the status code; the connection
+  stays usable after them.
+
 ## Usage
+
+```go
+import "github.com/mediaexchange-io/nntp"
+
+client, err := nntp.Dial(ctx, "news.example:563", nntp.WithTLS(nil))
+if err != nil {
+    // errors.Is(err, nntp.ErrInvalidAddress), a network or TLS error, or an
+    // *nntp.Error if the server refused service in its greeting.
+}
+defer client.Close()
+
+if err := client.Authenticate(ctx, "username", "password"); err != nil {
+    // An *nntp.Error with Code nntp.StatusAuthRejected for bad credentials.
+}
+
+// Download the body of an NZB segment; angle brackets are optional.
+n, err := client.Body(ctx, "part1of10.abc@news.example", w)
+var nntpErr *nntp.Error
+switch {
+case errors.As(err, &nntpErr) && nntpErr.Code == nntp.StatusNoSuchArticle:
+    // The server does not have the article; the client can still be used.
+case err != nil:
+    // A network error, cancelled context or broken reply. The connection is
+    // closed and later calls return nntp.ErrClosed: Dial again.
+}
+```
+
+`Article` works the same way and writes the headers too. The data is written
+without the NNTP dot-stuffing and with LF line endings.
+
+A `Client` runs one command at a time; open several clients to download in parallel.
+
+### Command line
+
+`make build` builds `nntp`, a small demo:
+
+```sh
+export NNTP_ADDR=news.example NNTP_USER=username NNTP_PASS=password
+./nntp body -tls -o segment.bin part1of10.abc@news.example
+./nntp article -tls '<part1of10.abc@news.example>'
+```
+
+The password is read only from `NNTP_PASS`: there is no flag for it, since
+other users of the machine can see a command's arguments.
 
 ## Contributing
 

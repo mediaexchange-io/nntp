@@ -1,3 +1,6 @@
+# Build artifacts
+/nntp
+
 # Coverage artifacts
 coverage.html
 coverage.out
