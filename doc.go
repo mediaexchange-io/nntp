@@ -10,7 +10,7 @@
 // body, and [Client.Body] only its body, which is what binary downloads use;
 // both take the message-ID with or without its angle brackets, so the
 // segment IDs of an NZB file can be passed as they are. [Client.Close] says
-// goodbye and closes the connection.
+// goodbye and closes the connections.
 //
 //	client, err := nntp.Dial(ctx, "news.example:563", nntp.WithTLS(nil))
 //	if err != nil {
@@ -22,16 +22,36 @@
 //	}
 //	n, err := client.Body(ctx, "part1of10.abc@news.example", w)
 //
-// Every method takes a context that bounds its network I/O. Cancelling it
-// interrupts the method and closes the connection. [Client.Close] also
-// interrupts a method in progress, which then returns [ErrClosed].
+// # Concurrent downloads
+//
+// A [Client] is safe for concurrent use. By default it has one connection,
+// and runs concurrent calls one after another. [WithMaxDownloads] lets it
+// open up to n connections to the server, as concurrent calls need them, so
+// that up to n downloads run at the same time; the others wait for a free
+// connection. Once [Client.Authenticate] succeeds, every connection the
+// Client opens logs in with the same credentials. [SetMaxDownloads] limits
+// the downloads running at once across all Clients in the process, for
+// example to bound the memory and bandwidth used when downloading from
+// several servers.
+//
+//	nntp.SetMaxDownloads(20) // across all Clients; the default is no limit
+//	client, err := nntp.Dial(ctx, "news.example:563", nntp.WithTLS(nil), nntp.WithMaxDownloads(8))
+//
+// # Errors
+//
+// Every method takes a context that bounds its network I/O, and its wait
+// for a free connection. Cancelling it interrupts the method and closes the
+// connection the method was using. [Client.Close] also interrupts methods in
+// progress or waiting, which then return [ErrClosed].
 //
 // The server's failure replies, such as "430 No Such Article", are returned
 // as an [*Error] holding the status code, which the Status* constants name;
 // they leave the connection usable. Any other error during a command closes
-// the connection, and later calls return [ErrClosed]. Arguments that cannot be
-// sent are reported as [ErrInvalidAddress], [ErrInvalidArgument] or
-// [ErrInvalidMessageID] before anything is sent.
+// that connection; the Client opens a new one for a later call. Servers
+// often close idle connections: a call whose idle connection breaks before
+// the server replies runs once more on a new connection. Arguments
+// that cannot be sent are reported as [ErrInvalidAddress],
+// [ErrInvalidArgument] or [ErrInvalidMessageID] before anything is sent.
 //
 // Protocol references: RFC 3977 (NNTP) and RFC 4643 (NNTP authentication).
 package nntp

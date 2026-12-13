@@ -130,7 +130,7 @@ func TestDialInvalidAddress(t *testing.T) {
 			Assert.That(c).IsNil()
 			Assert.That(err).Wraps(ErrInvalidAddress)
 			Assert.That(err.Error()).HasPrefix("nntp: invalid address")
-			Assert.That(dialer.calls).IsEqualTo(0)
+			Assert.That(dialer.calls()).IsEqualTo(0)
 		})
 	}
 }
@@ -283,17 +283,27 @@ func TestDialTLSPlainServer(t *testing.T) {
 }
 
 // recordingDialer is a Dialer that records its calls and dials with a
-// net.Dialer.
+// net.Dialer. It is safe for concurrent use.
 type recordingDialer struct {
-	calls   int
+	mu      sync.Mutex
+	n       int
 	network string
 	addr    string
 }
 
 func (d *recordingDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	d.calls++
+	d.mu.Lock()
+	d.n++
 	d.network, d.addr = network, addr
+	d.mu.Unlock()
 	return (&net.Dialer{}).DialContext(ctx, network, addr)
+}
+
+// calls returns the number of calls to DialContext.
+func (d *recordingDialer) calls() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.n
 }
 
 func TestWithDialer(t *testing.T) {
@@ -305,7 +315,7 @@ func TestWithDialer(t *testing.T) {
 	})
 	dialer := &recordingDialer{}
 	dialTest(t, addr, WithDialer(nil), WithDialer(dialer), WithDialer(nil))
-	Assert.That(dialer.calls).IsEqualTo(1)
+	Assert.That(dialer.calls()).IsEqualTo(1)
 	Assert.That(dialer.network).IsEqualTo("tcp")
 	Assert.That(dialer.addr).IsEqualTo(addr)
 }

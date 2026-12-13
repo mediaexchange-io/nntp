@@ -40,6 +40,11 @@ const maxMessageIDLen = 250
 // article from the server, so that the connection stays usable, and returns
 // the write error. If the download fails partway, w holds part of the
 // article.
+//
+// Article may be called from several goroutines at once: up to the limits
+// set by WithMaxDownloads and SetMaxDownloads, the downloads run at the
+// same time, each on its own connection, and the others wait for a free
+// one. ctx also bounds that wait.
 func (c *Client) Article(ctx context.Context, messageID string, w io.Writer) (int64, error) {
 	return c.fetch(ctx, "ARTICLE", StatusArticleFollows, messageID, w)
 }
@@ -62,8 +67,8 @@ func (c *Client) fetch(ctx context.Context, verb string, want int, messageID str
 		return 0, err
 	}
 	var n int64
-	err = c.do(ctx, func() error {
-		code, msg, err := c.cmd("%s %s", verb, id)
+	err = c.do(ctx, true, func(cn *conn) error {
+		code, msg, err := cn.cmd("%s %s", verb, id)
 		if err != nil {
 			return err
 		}
@@ -71,7 +76,7 @@ func (c *Client) fetch(ctx context.Context, verb string, want int, messageID str
 			return replyError(code, msg)
 		}
 
-		data := c.text.DotReader()
+		data := cn.text.DotReader()
 		ew := &errWriter{w: w}
 		n, err = io.Copy(ew, data)
 		if err == nil {

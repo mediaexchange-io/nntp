@@ -13,9 +13,13 @@ Client library for accessing Usenet (NNTP) servers.
 * Download an article (`ARTICLE`) or just its body (`BODY`) by message-ID, streamed
   to an `io.Writer`. Message-IDs may be given without angle brackets, as NZB files
   list segments.
+* Run several downloads at once: each `Client` opens up to `WithMaxDownloads(n)`
+  connections to its server, and `SetMaxDownloads(n)` caps the downloads running
+  across all Clients.
 * Every call takes a `context.Context` that bounds its network I/O.
 * Server failure replies come back as `*nntp.Error` with the status code; the connection
-  stays usable after them.
+  stays usable after them. A broken connection is replaced on the next call, and a call
+  whose idle connection the server has since closed runs again on a new one.
 
 ## Usage
 
@@ -40,15 +44,48 @@ switch {
 case errors.As(err, &nntpErr) && nntpErr.Code == nntp.StatusNoSuchArticle:
     // The server does not have the article; the client can still be used.
 case err != nil:
-    // A network error, cancelled context or broken reply. The connection is
-    // closed and later calls return nntp.ErrClosed: Dial again.
+    // A network error, cancelled context or broken reply. That connection is
+    // closed; the Client opens a new one, and logs it in, for the next call.
 }
 ```
 
 `Article` works the same way and writes the headers too. The data is written
 without the NNTP dot-stuffing and with LF line endings.
 
-A `Client` runs one command at a time; open several clients to download in parallel.
+### Concurrent downloads
+
+A `Client` is safe for concurrent use. By default it has a single connection
+and runs calls one after another. `WithMaxDownloads(n)` lets it open up to `n`
+connections, as concurrent calls need them; calls beyond that wait for a free
+connection (or until their context is done). Each connection logs in with the
+credentials of the last successful `Authenticate` before its first download; one
+that the server refuses to log in (for example "502 Too many connections") is
+closed. Calling `Authenticate` again with the same credentials does nothing; with
+new ones, the connections logged in with the old ones are closed. Keep `n` within
+your provider's connection limit.
+
+`SetMaxDownloads(n)` limits the `Article` and `Body` calls running at once across
+every `Client` in the process, on top of each Client's own limit. It defaults to
+no limit and can be changed at any time.
+
+```go
+nntp.SetMaxDownloads(30) // across all Clients
+
+client, err := nntp.Dial(ctx, "news.example:563", nntp.WithTLS(nil), nntp.WithMaxDownloads(20))
+// ... Authenticate as above ...
+
+var wg sync.WaitGroup
+for _, id := range segmentIDs {
+    wg.Go(func() {
+        var buf bytes.Buffer
+        if _, err := client.Body(ctx, id, &buf); err != nil {
+            // handle err
+        }
+        // decode buf
+    })
+}
+wg.Wait()
+```
 
 ### Command line
 

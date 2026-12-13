@@ -119,7 +119,6 @@ func TestAuthenticateUnexpectedReply(t *testing.T) {
 			Assert.That(err).Wraps(ErrUnexpectedResponse)
 			Assert.That(strings.Contains(err.Error(), testPassword)).IsFalse()
 			Assert.That(isOpen(c)).IsFalse()
-			Assert.That(c.Authenticate(context.Background(), testUser, testPassword)).Wraps(ErrClosed)
 		})
 	}
 }
@@ -253,18 +252,20 @@ func TestAuthenticateContextDone(t *testing.T) {
 }
 
 // TestAuthenticateConnectionLost checks that a server that hangs up is
-// reported and closes the Client.
+// reported and closes the connection, after one retry on a new connection,
+// since the first was idle.
 func TestAuthenticateConnectionLost(t *testing.T) {
 	Assert := assert.With(t)
 
-	addr := fakeServer(t, nil, func(tc *textproto.Conn) {
+	addr := fakeServerN(t, nil, 2, func(_ int, tc *textproto.Conn) {
 		greet(tc)
 		expectLine(t, tc, "AUTHINFO USER "+testUser)
 	})
-	c := dialTest(t, addr)
+	dialer := &recordingDialer{}
+	c := dialTest(t, addr, WithDialer(dialer))
 	err := c.Authenticate(context.Background(), testUser, testPassword)
 	Assert.That(err).IsError()
 	Assert.That(err).DoesNotWrap(ErrClosed)
 	Assert.That(isOpen(c)).IsFalse()
-	Assert.That(c.Authenticate(context.Background(), testUser, testPassword)).Wraps(ErrClosed)
+	Assert.That(dialer.calls()).IsEqualTo(2)
 }

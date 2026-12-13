@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"net"
 	"net/textproto"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,6 +38,14 @@ const serverTimeout = 10 * time.Second
 // close the Client (which dialTest arranges) before that.
 func fakeServer(t *testing.T, cfg *tls.Config, handler func(tc *textproto.Conn)) string {
 	t.Helper()
+	return fakeServerN(t, cfg, 1, func(_ int, tc *textproto.Conn) { handler(tc) })
+}
+
+// fakeServerN is fakeServer for a server that accepts up to n connections.
+// It runs handler on each in its own goroutine, with i counting the
+// connections from 0 in the order they were accepted.
+func fakeServerN(t *testing.T, cfg *tls.Config, n int, handler func(i int, tc *textproto.Conn)) string {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	assert.With(t).That(err).IsOk()
 	stopOnFailure(t)
@@ -44,17 +53,23 @@ func fakeServer(t *testing.T, cfg *tls.Config, handler func(tc *textproto.Conn))
 		ln = tls.NewListener(ln, cfg)
 	}
 
+	var handlers sync.WaitGroup
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		conn, err := ln.Accept()
-		if err != nil {
-			// The test ended without connecting.
-			return
+		defer handlers.Wait()
+		for i := range n {
+			conn, err := ln.Accept()
+			if err != nil {
+				// The test ended without connecting.
+				return
+			}
+			handlers.Go(func() {
+				defer conn.Close()
+				_ = conn.SetDeadline(time.Now().Add(serverTimeout))
+				handler(i, textproto.NewConn(conn))
+			})
 		}
-		defer conn.Close()
-		_ = conn.SetDeadline(time.Now().Add(serverTimeout))
-		handler(textproto.NewConn(conn))
 	}()
 	t.Cleanup(func() {
 		ln.Close()
@@ -113,11 +128,32 @@ func dialTest(t *testing.T, addr string, opts ...Option) *Client {
 	return c
 }
 
-// isOpen reports whether the Client's connection is open.
+// isOpen reports whether the Client has an open connection.
 func isOpen(c *Client) bool {
+	return openConns(c) > 0
+}
+
+// openConns returns the number of open connections the Client holds, idle
+// or in use.
+func openConns(c *Client) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.conn != nil
+	n := len(c.idle)
+	for cn := range c.busy {
+		if cn.open() {
+			n++
+		}
+	}
+	return n
+}
+
+// setMaxDownloads sets the global download limit for the test, and
+// restores the previous one when it ends.
+func setMaxDownloads(t *testing.T, n int) {
+	t.Helper()
+	old := MaxDownloads()
+	SetMaxDownloads(n)
+	t.Cleanup(func() { SetMaxDownloads(old) })
 }
 
 // testCert returns a TLS configuration for a server with a self-signed

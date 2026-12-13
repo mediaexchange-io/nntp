@@ -470,16 +470,23 @@ func TestFetchWriterErrorThenTruncated(t *testing.T) {
 }
 
 // TestFetchTruncated checks that an article cut short is reported and
-// closes the Client.
+// closes its connection, and that the next call opens a new one.
 func TestFetchTruncated(t *testing.T) {
 	forEachMethod(t, func(t *testing.T, m fetchMethod) {
 		Assert := assert.With(t)
 
-		addr := fakeServer(t, nil, func(tc *textproto.Conn) {
+		addr := fakeServerN(t, nil, 2, func(i int, tc *textproto.Conn) {
 			greet(tc)
-			expectFetch(t, tc, m, testMessageID, "first line\r\nsecond")
+			if i == 0 {
+				expectFetch(t, tc, m, testMessageID, "first line\r\nsecond")
+				return
+			}
+			// The next call opens a new connection.
+			expectFetch(t, tc, m, testMessageID, "whole\r\n.\r\n")
+			expectQuit(t, tc)
 		})
-		c := dialTest(t, addr)
+		dialer := &recordingDialer{}
+		c := dialTest(t, addr, WithDialer(dialer))
 		var buf bytes.Buffer
 		n, err := m.fetch(c, context.Background(), testMessageID, &buf)
 		Assert.That(err).Wraps(io.ErrUnexpectedEOF)
@@ -488,13 +495,16 @@ func TestFetchTruncated(t *testing.T) {
 		Assert.That(strings.HasPrefix(buf.String(), "first line\n")).IsTrue()
 		Assert.That(isOpen(c)).IsFalse()
 
+		buf.Reset()
 		_, err = m.fetch(c, context.Background(), testMessageID, &buf)
-		Assert.That(err).Wraps(ErrClosed)
+		Assert.That(err).IsOk()
+		Assert.That(buf.String()).IsEqualTo("whole\n")
+		Assert.That(dialer.calls()).IsEqualTo(2)
 	})
 }
 
 // TestFetchContext checks that the context interrupts a download that
-// stalls, and closes the Client.
+// stalls, and closes its connection.
 func TestFetchContext(t *testing.T) {
 	forEachMethod(t, func(t *testing.T, m fetchMethod) {
 		Assert := assert.With(t)
