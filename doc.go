@@ -37,6 +37,23 @@
 //	nntp.SetMaxDownloads(20) // across all Clients; the default is no limit
 //	client, err := nntp.Dial(ctx, "news.example:563", nntp.WithTLS(nil), nntp.WithMaxDownloads(8))
 //
+// # Progress and speed
+//
+// [Stats] returns the download speed and totals across all Clients: the
+// bytes received, the rate over the last 5 seconds, and the downloads in
+// progress. To follow the parts of one multi-part file, such as the
+// segments of a file in an NZB, create a [Transfer] with the number of parts
+// and their total size, and tag each part's call with [WithTransfer].
+// [Transfer.Stats] returns its speed, parts done, estimated time left, and,
+// once every part is downloaded or [Transfer.Finish] is called, the total
+// time it took. Both are snapshots, to poll, for example once a second.
+//
+//	tr := nntp.NewTransfer("file.rar", len(segments), totalBytes)
+//	ctx := nntp.WithTransfer(ctx, tr)
+//	// ... client.Body(ctx, segment, w) for each segment, concurrently ...
+//	s := tr.Stats()
+//	fmt.Printf("%d/%d parts, %.1f MB/s, ETA %v\n", s.PartsDone, s.Parts, s.Rate/1e6, s.ETA)
+//
 // # Errors
 //
 // Every method takes a context that bounds its network I/O, and its wait

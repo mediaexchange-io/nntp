@@ -16,6 +16,8 @@ Client library for accessing Usenet (NNTP) servers.
 * Run several downloads at once: each `Client` opens up to `WithMaxDownloads(n)`
   connections to its server, and `SetMaxDownloads(n)` caps the downloads running
   across all Clients.
+* Monitor the download speed across all Clients, and the speed, progress, ETA and
+  total time of each multi-part file, by tagging its parts' calls with a `Transfer`.
 * Every call takes a `context.Context` that bounds its network I/O.
 * Server failure replies come back as `*nntp.Error` with the status code; the connection
   stays usable after them. A broken connection is replaced on the next call, and a call
@@ -86,6 +88,31 @@ for _, id := range segmentIDs {
 }
 wg.Wait()
 ```
+
+### Progress and speed
+
+`nntp.Stats()` returns the speed and totals of every download in the process: bytes
+received, the rate over the last 5 seconds, and the downloads in progress. To follow
+one multi-part file, create a `Transfer` with its number of parts and total size (both
+from the NZB; 0 if unknown) and pass it in the context of each part's call:
+
+```go
+tr := nntp.NewTransfer("file.rar", len(segmentIDs), totalBytes)
+tctx := nntp.WithTransfer(ctx, tr)
+for _, id := range segmentIDs {
+    wg.Go(func() { client.Body(tctx, id, &buf) /* ... */ })
+}
+
+// Poll, for example once a second:
+s := tr.Stats()
+fmt.Printf("%s: %d/%d parts, %.1f MB/s, ETA %v; all downloads: %.1f MB/s\n",
+    s.Name, s.PartsDone, s.Parts, s.Rate/1e6, s.ETA, nntp.Stats().Rate/1e6)
+```
+
+A `Transfer` completes once all its parts have been downloaded, or when `Finish` is
+called (for example when some parts are missing); `Elapsed` then holds the total time.
+`ETA` is `nntp.UnknownETA` until it can be estimated: from the declared size, or from
+the average size of the parts done so far.
 
 ### Command line
 

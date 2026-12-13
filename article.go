@@ -45,6 +45,9 @@ const maxMessageIDLen = 250
 // set by WithMaxDownloads and SetMaxDownloads, the downloads run at the
 // same time, each on its own connection, and the others wait for a free
 // one. ctx also bounds that wait.
+//
+// Every download counts in the speed and totals Stats returns. To follow
+// the parts of a multi-part file together, pass a ctx from WithTransfer.
 func (c *Client) Article(ctx context.Context, messageID string, w io.Writer) (int64, error) {
 	return c.fetch(ctx, "ARTICLE", StatusArticleFollows, messageID, w)
 }
@@ -66,8 +69,17 @@ func (c *Client) fetch(ctx context.Context, verb string, want int, messageID str
 	if err != nil {
 		return 0, err
 	}
-	var n int64
+	tr := transferFrom(ctx)
+	tr.begin()
+	// counted is the bytes received, which differs from n, the bytes
+	// written, if w fails.
+	var n, counted int64
 	err = c.do(ctx, true, func(cn *conn) error {
+		global.active.Add(1)
+		defer global.active.Add(-1)
+		tr.callStarted()
+		defer tr.callEnded()
+
 		code, msg, err := cn.cmd("%s %s", verb, id)
 		if err != nil {
 			return err
@@ -76,7 +88,7 @@ func (c *Client) fetch(ctx context.Context, verb string, want int, messageID str
 			return replyError(code, msg)
 		}
 
-		data := cn.text.DotReader()
+		data := &countingReader{r: cn.text.DotReader(), tr: tr, n: &counted}
 		ew := &errWriter{w: w}
 		n, err = io.Copy(ew, data)
 		if err == nil {
@@ -91,6 +103,7 @@ func (c *Client) fetch(ctx context.Context, verb string, want int, messageID str
 		}
 		return syncedError{fmt.Errorf("nntp: writing %s: %w", id, err)}
 	})
+	tr.partEnded(id, counted, err == nil)
 	return n, err
 }
 
